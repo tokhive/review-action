@@ -88,12 +88,17 @@ jobs:
 
       - name: Check out the pull request to read it
         if: steps.start.outputs.review == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.start.outputs.head }}
           fetch-depth: 0
           persist-credentials: false
           path: pr
+          # Pull requests from forks are reviewed too. checkout refuses to
+          # fetch fork code under pull_request_target unless told to, because
+          # running it there is dangerous; this job only reads it, and no
+          # step builds, installs or runs anything from the checkout.
+          allow-unsafe-pr-checkout: true
 
       - name: Install open-code-review
         if: steps.start.outputs.review == 'true'

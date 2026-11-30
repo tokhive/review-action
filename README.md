@@ -30,3 +30,7 @@ Runner minutes are your own: on private repositories, the job counts against you
 ## Turning it off
 
 Turn review off for the repository in the TokHive console, or delete `.github/workflows/tokhive-review.yml`. If you uninstall the GitHub App, the workflow finds the repository disconnected and stops without reviewing.
+
+## License
+
+[MIT](LICENSE). The workflow downloads [open-code-review](https://github.com/alibaba/open-code-review), which is under the Apache License 2.0.
