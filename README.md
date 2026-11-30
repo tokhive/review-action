@@ -12,12 +12,16 @@ You do not need to copy anything from this repository by hand.
 
 Model, review style, focus areas and whether pull requests from bots are skipped are set in the console and apply to every repository.
 
+To run the review again, comment `/tokhive review` on the pull request. The pull request's author and anyone with write access to the repository can do this.
+
+If your repository has a `REVIEW.md` at its root, TokHive gives it to the model as the repository's own review guidelines (its first 10,000 characters). It is read from the pull request's base branch, so a pull request cannot change the rules it is reviewed by.
+
 ## How it works
 
 The workflow in your repository calls the reusable workflow [`.github/workflows/review.yml`](.github/workflows/review.yml) in this repository. For each pull request it:
 
 1. Asks GitHub for an OIDC token and presents it to TokHive. The token proves which repository and workflow the request comes from, so no API key or secret is stored in your repository.
-2. Receives from TokHive the model to use and a key that works for this run only and expires within 30 minutes.
+2. Receives from TokHive the model to use and a key that works for this run only and expires within 40 minutes.
 3. Checks out the pull request and reviews the change with [open-code-review](https://github.com/alibaba/open-code-review) (a pinned release, verified against its checksums).
 4. Hands the findings to TokHive, which posts them as one review on the pull request.
 
@@ -25,7 +29,7 @@ The pull request's code is only read. Nothing from it is built, installed or run
 
 The workflow needs `contents: read` and `id-token: write`. It does not need, and does not get, permission to write to your repository; TokHive posts the review through the GitHub App.
 
-Runner minutes are your own: on private repositories, the job counts against your GitHub Actions allowance. If a run never reports back, for example because Actions is disabled, the review shows as failed in the TokHive console after 20 minutes.
+Runner minutes are your own: on private repositories, the job counts against your GitHub Actions allowance. A review has 30 minutes. If a run does not finish in time, or never reports back because Actions is disabled, it shows as timed out in the TokHive console.
 
 ## Turning it off
 
