@@ -1,0 +1,32 @@
+# TokHive PR review
+
+The GitHub Actions side of [TokHive](https://tokhive.ai) PR review. TokHive reviews your pull requests in your own GitHub Actions, with the model and settings you choose in the TokHive console, and comments on them as the TokHive bot. Model calls are billed by tokens to your TokHive balance, like any other API request.
+
+## Setup
+
+You do not need to copy anything from this repository by hand.
+
+1. In the TokHive console, open **PR Review** and connect GitHub. This installs the TokHive GitHub App on your account or organization.
+2. Turn review on for a repository. The App opens a pull request that adds `.github/workflows/tokhive-review.yml` (the same as [`examples/tokhive-review.yml`](examples/tokhive-review.yml)).
+3. Merge that pull request. From then on, every pull request that is opened, updated, reopened or marked ready for review is reviewed. Drafts are not.
+
+Model, review style, focus areas and whether pull requests from bots are skipped are set in the console and apply to every repository.
+
+## How it works
+
+The workflow in your repository calls the reusable workflow [`.github/workflows/review.yml`](.github/workflows/review.yml) in this repository. For each pull request it:
+
+1. Asks GitHub for an OIDC token and presents it to TokHive. The token proves which repository and workflow the request comes from, so no API key or secret is stored in your repository.
+2. Receives from TokHive the model to use and a key that works for this run only and expires within 30 minutes.
+3. Checks out the pull request and reviews the change with [open-code-review](https://github.com/alibaba/open-code-review) (a pinned release, verified against its checksums).
+4. Hands the findings to TokHive, which posts them as one review on the pull request.
+
+The pull request's code is only read. Nothing from it is built, installed or run, which is why the workflow can safely use `pull_request_target`, the trigger that also works for pull requests from forks. Review rules come from TokHive, never from files in the pull request.
+
+The workflow needs `contents: read` and `id-token: write`. It does not need, and does not get, permission to write to your repository; TokHive posts the review through the GitHub App.
+
+Runner minutes are your own: on private repositories, the job counts against your GitHub Actions allowance. If a run never reports back, for example because Actions is disabled, the review shows as failed in the TokHive console after 20 minutes.
+
+## Turning it off
+
+Turn review off for the repository in the TokHive console, or delete `.github/workflows/tokhive-review.yml`. If you uninstall the GitHub App, the workflow finds the repository disconnected and stops without reviewing.

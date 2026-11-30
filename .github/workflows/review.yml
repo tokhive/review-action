@@ -1,0 +1,176 @@
+# TokHive PR review, as a reusable workflow.
+#
+# A repository calls this from the workflow file the TokHive GitHub App adds
+# (see examples/tokhive-review.yml). The job proves which repository and
+# workflow it is with GitHub's OIDC token, asks TokHive for the model and a key
+# that works for this run only, reviews the pull request with open-code-review
+# and hands the findings back; TokHive posts them as the TokHive bot.
+#
+# The pull request's code is checked out only to be read. Nothing from it is
+# built, installed or run, which is what makes pull_request_target safe here.
+name: TokHive PR review
+
+on:
+  workflow_call:
+    inputs:
+      hive-url:
+        description: The TokHive origin that issues review credentials.
+        type: string
+        default: https://console.tokhive.ai
+
+jobs:
+  review:
+    name: TokHive review
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HIVE_URL: ${{ inputs.hive-url }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      OCR_VERSION: v1.14.4
+    steps:
+      - name: Ask TokHive for this review
+        id: start
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request_target" ] || [ -z "${PR_NUMBER}" ]; then
+            echo "::error::TokHive PR review runs on pull_request_target events only."
+            exit 1
+          fi
+          # A fresh OIDC token for each call to TokHive: they expire within
+          # minutes, and a review can take longer.
+          cat > "$RUNNER_TEMP/hive.sh" <<'SCRIPT'
+          hive_token() {
+            curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$(jq -rn --arg v "$HIVE_URL" '$v|@uri')" | jq -r .value
+          }
+          hive_post() {
+            local path=$1 body=$2 out=$3 token
+            token=$(hive_token)
+            echo "::add-mask::$token"
+            # The status goes to a file: this function prints a workflow
+            # command, so it is not called inside $(...).
+            curl -sS -o "$out" -w '%{http_code}' -X POST "$HIVE_URL$path" \
+              -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              --data-binary "@$body" > "$out.status" || echo 000 > "$out.status"
+          }
+          SCRIPT
+          source "$RUNNER_TEMP/hive.sh"
+          jq -n --argjson n "$PR_NUMBER" '{pull_request: $n}' > "$RUNNER_TEMP/start-request.json"
+          hive_post /github/review/start "$RUNNER_TEMP/start-request.json" "$RUNNER_TEMP/start.json"
+          status=$(cat "$RUNNER_TEMP/start.json.status")
+          if [ "$status" = "404" ]; then
+            echo "::notice::$(jq -r '.error.message // "TokHive PR review is not enabled for this repository."' "$RUNNER_TEMP/start.json")"
+            echo "review=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$status" != "200" ]; then
+            echo "::error::TokHive refused the review ($status): $(jq -r '.error.message // empty' "$RUNNER_TEMP/start.json" 2>/dev/null)"
+            exit 1
+          fi
+          key=$(jq -r '.api_key // empty' "$RUNNER_TEMP/start.json")
+          [ -n "$key" ] && echo "::add-mask::$key"
+          stop=$(jq -r '.stop // empty' "$RUNNER_TEMP/start.json")
+          if [ -n "$stop" ]; then
+            echo "::notice::TokHive is not reviewing this pull request: $stop"
+            echo "review=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "review=true"
+            echo "run=$(jq -r .run_id "$RUNNER_TEMP/start.json")"
+            echo "base=$(jq -r .base_sha "$RUNNER_TEMP/start.json")"
+            echo "head=$(jq -r .head_sha "$RUNNER_TEMP/start.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pull request to read it
+        if: steps.start.outputs.review == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.start.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: pr
+
+      - name: Install open-code-review
+        if: steps.start.outputs.review == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "::error::Unsupported runner architecture $(uname -m)"; exit 1 ;;
+          esac
+          asset="opencodereview-linux-$arch"
+          base="https://github.com/alibaba/open-code-review/releases/download/$OCR_VERSION"
+          mkdir -p "$RUNNER_TEMP/ocr"
+          cd "$RUNNER_TEMP/ocr"
+          curl -fsSL -o "$asset" "$base/$asset"
+          curl -fsSL -o sha256sum.txt "$base/sha256sum.txt"
+          grep " $asset\$" sha256sum.txt | sha256sum -c -
+          chmod +x "$asset"
+          mv "$asset" ocr
+
+      - name: Review
+        id: review
+        if: steps.start.outputs.review == 'true'
+        shell: bash
+        env:
+          OCR_NO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          start="$RUNNER_TEMP/start.json"
+          # open-code-review keeps its configuration under HOME: give it one
+          # of its own so nothing from the runner or the repository is read.
+          export HOME="$RUNNER_TEMP/ocr-home"
+          mkdir -p "$HOME"
+          export OCR_LLM_URL OCR_LLM_TOKEN OCR_LLM_MODEL OCR_LLM_PROTOCOL
+          OCR_LLM_URL=$(jq -r .endpoint "$start")
+          OCR_LLM_TOKEN=$(jq -r .api_key "$start")
+          OCR_LLM_MODEL=$(jq -r .model "$start")
+          OCR_LLM_PROTOCOL=$(jq -r .protocol "$start")
+          "$RUNNER_TEMP/ocr/ocr" config set llm.protocol "$OCR_LLM_PROTOCOL" >/dev/null
+          # A rule for every file, given on the command line, so a rule file
+          # the pull request adds or edits in .opencodereview/ never applies.
+          cat > "$RUNNER_TEMP/rule.json" <<'RULE'
+          {"rules": [{"path": "**/*", "rule": "Review the change in this file.", "merge_system_rule": true}]}
+          RULE
+          jq -r .background "$start" > "$RUNNER_TEMP/background.md"
+          cd pr
+          "$RUNNER_TEMP/ocr/ocr" review \
+            --from "${{ steps.start.outputs.base }}" \
+            --to "${{ steps.start.outputs.head }}" \
+            --format json --audience agent \
+            --background-file "$RUNNER_TEMP/background.md" \
+            --rule "$RUNNER_TEMP/rule.json" \
+            --timeout "$(jq -r '.timeout_minutes // 15' "$start")" \
+            > "$RUNNER_TEMP/result.json"
+
+      - name: Hand the findings to TokHive
+        if: steps.start.outputs.review == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/hive.sh"
+          jq '{comments: [(.comments // [])[] | {path, content, suggestion_code, existing_code, start_line, end_line, category, severity} | with_entries(select(.value != null))]}' \
+            "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/complete.json"
+          hive_post "/github/review/runs/${{ steps.start.outputs.run }}/complete" "$RUNNER_TEMP/complete.json" "$RUNNER_TEMP/complete-response.json"
+          status=$(cat "$RUNNER_TEMP/complete-response.json.status")
+          if [ "$status" != "200" ]; then
+            echo "::error::TokHive did not take the review ($status): $(jq -r '.error.message // empty' "$RUNNER_TEMP/complete-response.json" 2>/dev/null)"
+            exit 1
+          fi
+          echo "Review posted: $(jq '.comments | length' "$RUNNER_TEMP/complete.json") findings."
+
+      - name: Tell TokHive the review failed
+        if: failure() && steps.start.outputs.run != ''
+        shell: bash
+        run: |
+          set -uo pipefail
+          source "$RUNNER_TEMP/hive.sh"
+          jq -n --arg m "the review workflow failed; see ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '{message: $m}' > "$RUNNER_TEMP/fail.json"
+          hive_post "/github/review/runs/${{ steps.start.outputs.run }}/fail" "$RUNNER_TEMP/fail.json" "$RUNNER_TEMP/fail-response.json" || true
