@@ -27,7 +27,7 @@ The workflow in your repository calls the reusable workflow [`.github/workflows/
 
 TokHive starts the workflow itself: when a pull request is opened or updated, the TokHive GitHub App runs it through `workflow_dispatch` on your default branch, with the pull request's number. That works for pull requests from forks too, and does not depend on `pull_request_target`, which GitHub blocks on public repositories by default. Workflow files set up before December 3, 2026 also trigger on `pull_request_target`; they keep working, and turning review off and on for the repository in the TokHive console replaces them with the current file.
 
-Because the run belongs to your default branch, GitHub lists it in the repository's Actions tab rather than on the pull request page. Each run is named after its pull request, such as "TokHive PR review #46"; the review itself is posted on the pull request.
+Because the run belongs to your default branch, GitHub lists it in the repository's Actions tab rather than on the pull request page. Each run is named after its pull request, such as "TokHive PR review #46 Fix the login redirect"; the review itself is posted on the pull request.
 
 The pull request's code is only read. Nothing from it is built, installed or run. Review rules come from TokHive, never from files in the pull request.
 
