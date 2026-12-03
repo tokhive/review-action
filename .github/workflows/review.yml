@@ -6,8 +6,11 @@
 # that works for this run only, reviews the pull request with open-code-review
 # and hands the findings back; TokHive posts them as the TokHive bot.
 #
-# The pull request's code is checked out only to be read. Nothing from it is
-# built, installed or run, which is what makes pull_request_target safe here.
+# TokHive starts the calling workflow through workflow_dispatch for each change
+# to a pull request; files set up before 2026-12-03 also run on
+# pull_request_target. The pull request's code is checked out only to be
+# read. Nothing from it is built, installed or run, which is what makes
+# either event safe here.
 name: TokHive PR review
 
 on:
@@ -28,8 +31,8 @@ jobs:
       id-token: write
     env:
       HIVE_URL: ${{ inputs.hive-url }}
-      # A /tokhive review comment reruns the review through workflow_dispatch,
-      # with the pull request number as its input.
+      # TokHive dispatches the workflow with the pull request number as its
+      # input; older files also run on pull_request_target.
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pull_request }}
       OCR_VERSION: v1.14.4
     steps:

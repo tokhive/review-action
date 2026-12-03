@@ -25,7 +25,9 @@ The workflow in your repository calls the reusable workflow [`.github/workflows/
 3. Checks out the pull request and reviews the change with [open-code-review](https://github.com/alibaba/open-code-review) (a pinned release, verified against its checksums).
 4. Hands the findings to TokHive, which posts them as one review on the pull request.
 
-The pull request's code is only read. Nothing from it is built, installed or run, which is why the workflow can safely use `pull_request_target`, the trigger that also works for pull requests from forks. Review rules come from TokHive, never from files in the pull request.
+TokHive starts the workflow itself: when a pull request is opened or updated, the TokHive GitHub App runs it through `workflow_dispatch` on your default branch, with the pull request's number. That works for pull requests from forks too, and does not depend on `pull_request_target`, which GitHub blocks on public repositories by default. Workflow files set up before December 3, 2026 also trigger on `pull_request_target`; they keep working, and turning review off and on for the repository in the TokHive console replaces them with the current file.
+
+The pull request's code is only read. Nothing from it is built, installed or run. Review rules come from TokHive, never from files in the pull request.
 
 The workflow needs `contents: read` and `id-token: write`. It does not need, and does not get, permission to write to your repository; TokHive posts the review through the GitHub App.
 
